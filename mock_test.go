@@ -442,6 +442,51 @@ func TestMockOrigin(t *testing.T) {
 	})
 }
 
+func TestMockOriginConcurrentReceiver(t *testing.T) {
+	var origin func(int) string
+	firstEntered := make(chan struct{})
+	resumeFirst := make(chan struct{})
+	firstResult := make(chan string, 1)
+
+	mocker := Mock((*foo).Name).To(func(i int) string {
+		if i == 1 {
+			close(firstEntered)
+			<-resumeFirst
+		}
+		return origin(i)
+	}).Origin(&origin).Build()
+	defer mocker.UnPatch()
+
+	go func() {
+		firstResult <- (&foo{100}).Name(1)
+	}()
+	<-firstEntered
+	second := (&foo{200}).Name(2)
+	close(resumeFirst)
+	first := <-firstResult
+
+	if first != "Fn-100-1" || second != "Fn-200-2" {
+		t.Fatalf("unmatched receivers: first=%q, second=%q", first, second)
+	}
+}
+
+func TestMockOriginNestedReceiver(t *testing.T) {
+	var origin func(int) string
+	var nested string
+	mocker := Mock((*foo).Name).To(func(i int) string {
+		if i == 1 {
+			nested = (&foo{200}).Name(2)
+		}
+		return origin(i)
+	}).Origin(&origin).Build()
+	defer mocker.UnPatch()
+
+	outer := (&foo{100}).Name(1)
+	if outer != "Fn-100-1" || nested != "Fn-200-2" {
+		t.Fatalf("unmatched receivers: outer=%q, nested=%q", outer, nested)
+	}
+}
+
 func TestMultiArgs(t *testing.T) {
 	PatchConvey("multi-arg-result", t, func() {
 		PatchConvey("multi-arg", func() {

@@ -234,10 +234,11 @@ func (mocker *Mocker) build() {
 	mocker.target = reflect.ValueOf(mocker.builder.target)
 
 	var (
-		extraArgsGetter func() []reflect.Value
-		originExec      func(args []reflect.Value) []reflect.Value
-		match           []func(args []reflect.Value) bool
-		exec            []func(args []reflect.Value) []reflect.Value
+		originCalls   map[int64][]reflect.Value
+		originCallsMu sync.Mutex
+		originExec    func(args []reflect.Value) []reflect.Value
+		match         []func(args []reflect.Value) bool
+		exec          []func(args []reflect.Value) []reflect.Value
 	)
 
 	mocker.proxy = reflect.New(mocker.builder.runtimeTargetType())
@@ -250,8 +251,19 @@ func (mocker *Mocker) build() {
 		origin := reflect.ValueOf(originPtr).Elem()
 		originType := reflect.TypeOf(originPtr).Elem()
 		adapter := mocker.builder.analyzer.ReversedInputAdapter("origin", originType)
+		if originType.NumIn() < mocker.builder.runtimeTargetType().NumIn() {
+			originCalls = make(map[int64][]reflect.Value)
+		}
 		origin.Set(reflect.MakeFunc(originType, func(args []reflect.Value) []reflect.Value {
-			return tool.ReflectCall(mocker.proxy.Elem(), adapter(args, extraArgsGetter()))
+			var extraArgs []reflect.Value
+			if originCalls != nil {
+				id := tool.GetGoroutineID()
+				originCallsMu.Lock()
+				extraArgs = originCalls[id]
+				originCallsMu.Unlock()
+				tool.Assert(extraArgs != nil, "Origin with omitted arguments must be called inside the mock invocation")
+			}
+			return tool.ReflectCall(mocker.proxy.Elem(), adapter(args, extraArgs))
 		}))
 	}
 
@@ -278,11 +290,6 @@ func (mocker *Mocker) build() {
 	}
 
 	mockerHook := reflect.MakeFunc(mocker.builder.runtimeTargetType(), func(args []reflect.Value) []reflect.Value {
-		if mocker.builder.originPtr != nil {
-			// Origin call need extra args, which only can be obtained during the execution of mockerHook.
-			extraArgsGetter = func() []reflect.Value { return args }
-		}
-
 		// Check if the currently called generic function instance matches the mocked generic function
 		if analyzer := mocker.builder.analyzer; analyzer.IsGeneric() {
 			genericInfoHook := tool.NewFuncTypeByInsertIn(analyzer.TargetType(), reflect.TypeOf(GenericInfo(0)))
@@ -306,6 +313,24 @@ func (mocker *Mocker) build() {
 			if tool.GetGoroutineID() == mocker.builder.gId {
 				return originExec(args)
 			}
+		}
+
+		if originCalls != nil {
+			// Preserve the outer call's arguments when the mock is invoked recursively.
+			id := tool.GetGoroutineID()
+			originCallsMu.Lock()
+			previous := originCalls[id]
+			originCalls[id] = args
+			originCallsMu.Unlock()
+			defer func() {
+				originCallsMu.Lock()
+				if previous == nil {
+					delete(originCalls, id)
+				} else {
+					originCalls[id] = previous
+				}
+				originCallsMu.Unlock()
+			}()
 		}
 
 		for i, matchFn := range match {
