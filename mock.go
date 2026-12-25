@@ -234,10 +234,11 @@ func (mocker *Mocker) build() {
 	mocker.target = reflect.ValueOf(mocker.builder.target)
 
 	var (
-		extraArgsGetter func() []reflect.Value
-		originExec      func(args []reflect.Value) []reflect.Value
-		match           []func(args []reflect.Value) bool
-		exec            []func(args []reflect.Value) []reflect.Value
+		needsExtraArgs bool
+		extraArgs      []reflect.Value
+		originExec     func(args []reflect.Value) []reflect.Value
+		match          []func(args []reflect.Value) bool
+		exec           []func(args []reflect.Value) []reflect.Value
 	)
 
 	mocker.proxy = reflect.New(mocker.builder.runtimeTargetType())
@@ -250,8 +251,9 @@ func (mocker *Mocker) build() {
 		origin := reflect.ValueOf(originPtr).Elem()
 		originType := reflect.TypeOf(originPtr).Elem()
 		adapter := mocker.builder.analyzer.ReversedInputAdapter("origin", originType)
+		needsExtraArgs = originType.NumIn() < mocker.builder.runtimeTargetType().NumIn()
 		origin.Set(reflect.MakeFunc(originType, func(args []reflect.Value) []reflect.Value {
-			return tool.ReflectCall(mocker.proxy.Elem(), adapter(args, extraArgsGetter()))
+			return tool.ReflectCall(mocker.proxy.Elem(), adapter(args, extraArgs))
 		}))
 	}
 
@@ -278,9 +280,11 @@ func (mocker *Mocker) build() {
 	}
 
 	mockerHook := reflect.MakeFunc(mocker.builder.runtimeTargetType(), func(args []reflect.Value) []reflect.Value {
-		if mocker.builder.originPtr != nil {
-			// Origin call need extra args, which only can be obtained during the execution of mockerHook.
-			extraArgsGetter = func() []reflect.Value { return args }
+		// Only adapters supplying an omitted receiver or generic argument need
+		// the hook inputs. Keeping them for a full signature can leave the
+		// mock pointing at a callback on a caller's expired stack frame.
+		if needsExtraArgs {
+			extraArgs = args
 		}
 
 		// Check if the currently called generic function instance matches the mocked generic function

@@ -20,8 +20,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/bytedance/mockey/internal/tool"
 	. "github.com/smartystreets/goconvey/convey"
@@ -384,6 +386,26 @@ func (f *foo) Name(i int) string { return fmt.Sprintf("Fn-%v-%v", f.i, i) }
 func (f *foo) Foo() int { return f.i * int(math.Abs(1)) }
 
 func TestMockOrigin(t *testing.T) {
+	PatchConvey("full signature releases callback arguments after return", t, func() {
+		target := func(visit func() int) int { return visit() }
+		var origin func(func() int) int
+		Mock(target).Origin(&origin).To(func(visit func() int) int {
+			return origin(visit) + 1
+		}).Build()
+
+		// Return the callback so it escapes to the heap. A callback on the caller's
+		// stack could leave a dangling reference instead of a measurable leak.
+		makeCallback := func() (func() int, weak.Pointer[[64]byte]) {
+			payload := &[64]byte{41}
+			return func() int { return int(payload[0]) }, weak.Make(payload)
+		}
+		visit, ref := makeCallback()
+		So(target(visit), ShouldEqual, 42)
+		visit = nil
+		runtime.GC()
+		So(ref.Value(), ShouldBeNil)
+		runtime.KeepAlive(origin)
+	})
 	PatchConvey("struct-origin", t, func() {
 		PatchConvey("with receiver", func() {
 			var ori1 func(*foo, int) string
