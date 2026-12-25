@@ -42,8 +42,3 @@ func PatchSize(_ uintptr, code []byte, checkLen bool) int {
 func BuildPatch(targetAddr, proxyAddr, hookAddr uintptr, code []byte) (proxy, targetPatch []byte) {
 	return BuildProxy(targetAddr, proxyAddr, code), BranchInto(hookAddr)
 }
-
-func BuildProxy(targetAddr, _ uintptr, code []byte) []byte {
-	proxy := append([]byte(nil), code...)
-	return append(proxy, BranchTo(targetAddr+uintptr(len(code)))...)
-}

@@ -16,7 +16,52 @@
 
 package inst
 
-import "unsafe"
+import (
+	"encoding/binary"
+	"unsafe"
+)
+
+// BuildProxy preserves the Go stack check when the prologue runs at a new address.
+func BuildProxy(targetAddr, _ uintptr, code []byte) []byte {
+	proxy := append([]byte(nil), code...)
+	proxy = append(proxy, BranchTo(targetAddr+uintptr(len(code)))...)
+
+	// Go starts a split-stack prologue by loading g.stackguard0 (or stackguard1 for C functions).
+	if len(code) < instLen {
+		return proxy
+	}
+	guard := binary.LittleEndian.Uint32(code)
+	if guard != 0xf9400b90 && guard != 0xf9400f90 { // LDR X16, [X28, #16 or #24]
+		return proxy
+	}
+
+	// Large frames can have both B.LO (underflow) and B.LS (stack limit).
+	// Keep the copied instructions in place. Each taken branch goes through
+	// a local jump after the normal return to the original function body.
+	const (
+		imm19Mask = 0x7ffff << 5
+		branchLO  = 0x54000003
+		branchLS  = 0x54000009
+	)
+	for pos := instLen; pos+instLen <= len(code); pos += instLen {
+		word := binary.LittleEndian.Uint32(code[pos:])
+		op := word &^ imm19Mask
+		if op != branchLO && op != branchLS {
+			continue
+		}
+		// B.cond encodes a signed, PC-relative word offset in bits 23:5.
+		dest := pos + int(int32(word<<8)>>13)*instLen
+		if dest >= len(code) {
+			offset := (len(proxy) - pos) / instLen
+			binary.LittleEndian.PutUint32(proxy[pos:], op|uint32(offset)<<5)
+			proxy = append(proxy, BranchTo(targetAddr+uintptr(dest))...)
+		}
+		if op == branchLS {
+			break
+		}
+	}
+	return proxy
+}
 
 func BranchTo(to uintptr) (res []byte) {
 	res = append(res, x26MOV(to)...)                     // MOV x26, to // fake

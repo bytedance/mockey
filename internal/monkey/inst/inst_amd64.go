@@ -18,6 +18,12 @@ package inst
 
 import "unsafe"
 
+// BuildProxy copies the replaced instructions and resumes the original function.
+func BuildProxy(targetAddr, _ uintptr, code []byte) []byte {
+	proxy := append([]byte(nil), code...)
+	return append(proxy, BranchTo(targetAddr+uintptr(len(code)))...)
+}
+
 func BranchTo(to uintptr) (res []byte) {
 	res = append(res, rdxMOV(to)...)         // MOVABS RDX, to
 	res = append(res, []byte{0xff, 0xe2}...) // JMP RDX
