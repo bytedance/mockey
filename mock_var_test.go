@@ -329,3 +329,117 @@ func TestConcurrentRootMockValueHasSingleWinner(t *testing.T) {
 		t.Fatalf("value after cleanup = %d, want 0", value)
 	}
 }
+
+func TestMockValueToUpdatesPatchedValue(t *testing.T) {
+	value := 1
+	PatchRun(func() {
+		mocker := MockValue(&value).To(2)
+		if value != 2 {
+			t.Fatalf("patched value = %d, want 2", value)
+		}
+
+		mocker.To(3)
+		if value != 3 {
+			t.Fatalf("value after second To = %d, want 3", value)
+		}
+
+		// A rejected value must not change the patched value or the
+		// value a later Patch would install.
+		var recovered interface{}
+		func() {
+			defer func() { recovered = recover() }()
+			mocker.To("not an int")
+		}()
+		if recovered == nil {
+			t.Fatal("To with a mismatched type did not panic")
+		}
+		if value != 3 {
+			t.Fatalf("value after rejected To = %d, want 3", value)
+		}
+
+		mocker.UnPatch()
+		if value != 1 {
+			t.Fatalf("value after unpatch = %d, want 1", value)
+		}
+		mocker.Patch()
+		if value != 3 {
+			t.Fatalf("value after re-patch = %d, want 3", value)
+		}
+	})
+	if value != 1 {
+		t.Fatalf("value after PatchRun = %d, want 1", value)
+	}
+}
+
+func TestMockValueToRejectsShadowedLayer(t *testing.T) {
+	value := 1
+	PatchRun(func() {
+		outer := MockValue(&value).To(2)
+		PatchRun(func() {
+			MockValue(&value).To(3)
+
+			var recovered interface{}
+			func() {
+				defer func() { recovered = recover() }()
+				outer.To(4)
+			}()
+			if recovered == nil {
+				t.Fatal("To on a shadowed layer did not panic")
+			}
+			if value != 3 {
+				t.Fatalf("value after rejected outer To = %d, want 3", value)
+			}
+		})
+		if value != 2 {
+			t.Fatalf("value after inner cleanup = %d, want 2", value)
+		}
+		outer.To(4)
+		if value != 4 {
+			t.Fatalf("value after outer To = %d, want 4", value)
+		}
+	})
+	if value != 1 {
+		t.Fatalf("value after PatchRun = %d, want 1", value)
+	}
+}
+
+func TestMockValuePatchBeforeToPanics(t *testing.T) {
+	value := 1
+	mocker := MockValue(&value)
+
+	var recovered interface{}
+	func() {
+		defer func() { recovered = recover() }()
+		mocker.Patch()
+	}()
+	if recovered == nil {
+		t.Fatal("Patch before To did not panic")
+	}
+	if value != 1 {
+		t.Fatalf("value after rejected Patch = %d, want 1", value)
+	}
+
+	// The mocker remains usable after the rejected Patch.
+	PatchRun(func() {
+		mocker.To(2)
+		if value != 2 {
+			t.Fatalf("patched value = %d, want 2", value)
+		}
+	})
+	if value != 1 {
+		t.Fatalf("value after PatchRun = %d, want 1", value)
+	}
+}
+
+func TestMockValueNilTargetPanics(t *testing.T) {
+	for _, target := range []interface{}{nil, (*int)(nil)} {
+		var recovered interface{}
+		func() {
+			defer func() { recovered = recover() }()
+			MockValue(target)
+		}()
+		if recovered == nil {
+			t.Fatalf("MockValue(%v) did not panic", target)
+		}
+	}
+}
