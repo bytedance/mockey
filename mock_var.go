@@ -44,9 +44,11 @@ type MockerVar struct {
 }
 
 func MockValue(targetPtr interface{}) *MockerVar {
+	tool.Assert(targetPtr != nil, "MockValue target must be a non-nil pointer")
 	tool.AssertPtr(targetPtr)
 
 	target := reflect.ValueOf(targetPtr).Elem()
+	tool.Assert(target.IsValid(), "MockValue target must be a non-nil pointer")
 	return &MockerVar{
 		target:     target,
 		targetType: target.Type(),
@@ -59,17 +61,29 @@ func (mocker *MockerVar) To(value interface{}) *MockerVar {
 	mocker.lock.Lock()
 	defer mocker.lock.Unlock()
 
+	var hook reflect.Value
 	var v reflect.Type
 
 	if value == nil {
-		mocker.hook = reflect.Zero(mocker.targetType)
+		hook = reflect.Zero(mocker.targetType)
 		v = mocker.targetType
 	} else {
-		mocker.hook = reflect.ValueOf(value)
+		hook = reflect.ValueOf(value)
 		v = reflect.TypeOf(value)
 	}
 
-	tool.Assert(v.AssignableTo(mocker.targetType), "value type: %s not match target type: %s", v.Name(), mocker.targetType.Name())
+	// Validate before mutating the mocker, so a rejected value leaves any
+	// currently patched value (and the value restored by Patch) unchanged.
+	tool.Assert(v.AssignableTo(mocker.targetType), "value type: %s not match target type: %s", v, mocker.targetType)
+	if mocker.isPatched {
+		// Updating a shadowed layer would clobber the layer installed on
+		// top of it, so require the same reverse order as UnPatch.
+		assertTopInGlobal(mocker)
+		mocker.hook = hook
+		mocker.target.Set(hook)
+		return mocker
+	}
+	mocker.hook = hook
 	mocker.patchValueLocked()
 	return mocker
 }
@@ -87,6 +101,7 @@ func (mocker *MockerVar) patchValueLocked() {
 	if mocker.isPatched {
 		return
 	}
+	tool.Assert(mocker.hook.IsValid(), "MockValue.To must be called before Patch")
 
 	assertNotInGlobal(mocker)
 	mocker.origin = mocker.target.Interface()
