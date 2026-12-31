@@ -50,6 +50,7 @@ type sequenceValue struct {
 
 func (s *sequence) GetNext() []interface{} {
 	s.readLock.Lock()
+	defer s.readLock.Unlock()
 	tool.Assert(len(s.values) > 0, "sequence is empty")
 
 	seqV := s.values[s.curV]
@@ -61,7 +62,6 @@ func (s *sequence) GetNext() []interface{} {
 			s.curV = 0
 		}
 	}
-	s.readLock.Unlock()
 	return seqV.v
 }
 
@@ -75,6 +75,7 @@ func (s *sequence) Then(value ...interface{}) sequenceOpt {
 
 func (s *sequence) Times(t int) sequenceOpt {
 	tool.Assert(t > 0, "return times should more than 0")
+	tool.Assert(len(s.values) > 0, "sequence is empty")
 	s.values[len(s.values)-1].t = t
 	return s
 }
