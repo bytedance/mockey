@@ -19,8 +19,10 @@ package mockey
 import (
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/smartystreets/goconvey/convey"
 )
@@ -121,4 +123,40 @@ func TestSequence(t *testing.T) {
 			convey.So(func() { fn() }, convey.ShouldPanicWith, "sequence is empty")
 		})
 	})
+}
+
+func TestSequenceEmptyPanicDoesNotDeadlock(t *testing.T) {
+	seq := Sequence()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("expected empty sequence to panic")
+			}
+		}()
+		seq.GetNext()
+	}()
+	seq.Then(42)
+	done := make(chan []interface{}, 1)
+	go func() { done <- seq.GetNext() }()
+	select {
+	case v := <-done:
+		if len(v) != 1 || v[0] != 42 {
+			t.Fatalf("got %v, want [42]", v)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("GetNext deadlocked after recovered empty-sequence panic")
+	}
+}
+
+func TestSequenceTimesOnEmptyPanicsClearly(t *testing.T) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected Sequence().Times(2) to panic")
+		}
+		if msg := fmt.Sprint(r); !strings.Contains(msg, "sequence is empty") {
+			t.Fatalf("panic = %q, want it to mention empty sequence", msg)
+		}
+	}()
+	Sequence().Times(2)
 }
