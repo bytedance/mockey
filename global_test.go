@@ -887,6 +887,8 @@ func assertRegistryEmpty(t *testing.T, stage string) {
 // the mocked functions behave normally again, which passes even if the
 // bookkeeping leaks, so this test asserts on the registry itself.
 func TestUnPatchAllLeavesNoRegistryEntries(t *testing.T) {
+	// Require a clean registry up front; a failure here may expose a leak
+	// left by an earlier test rather than the scenarios below.
 	UnPatchAll()
 	assertRegistryEmpty(t, "before test")
 
